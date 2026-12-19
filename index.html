@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="姿势教练">
+<meta name="theme-color" content="#000000">
+<title>姿势教练</title>
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root { --ok:#34c759; --warn:#ff9f0a; --bad:#ff453a; --fg:#fff; --dim:rgba(255,255,255,.65); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:#000; color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .mirror { transform:scaleX(-1); }
+  header { position:fixed; top:0; left:0; right:0; padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;
+    display:flex; gap:8px; align-items:center; background:linear-gradient(#000c,#0000); z-index:5; }
+  select, button { font:inherit; color:var(--fg); background:rgba(40,40,40,.85); border:1px solid #fff3;
+    border-radius:12px; padding:10px 14px; font-size:16px; }
+  select { flex:1; }
+  button.primary { background:var(--ok); color:#000; font-weight:600; border:none; }
+  button.stop { background:var(--bad); color:#fff; border:none; }
+  #hud { position:fixed; left:0; right:0; bottom:0; padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);
+    background:linear-gradient(#0000,#000d 35%); z-index:5; }
+  #row { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; }
+  #count { font-size:96px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  #countLbl { font-size:14px; color:var(--dim); }
+  #cue { font-size:26px; font-weight:600; min-height:34px; margin:6px 0; }
+  #cue.bad { color:var(--warn); } #cue.good { color:var(--ok); }
+  #metrics { font-size:13px; color:var(--dim); }
+  #controls { display:flex; gap:8px; margin-top:10px; }
+  #controls button { flex:1; }
+  .panel { position:fixed; inset:0; z-index:10; background:#000e; overflow:auto;
+    padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px); }
+  .panel h2 { margin:0 0 12px; }
+  .panel li { margin:6px 0; line-height:1.5; }
+  .panel .card { background:#1c1c1e; border-radius:14px; padding:14px; margin:10px 0; }
+  .hidden { display:none !important; }
+  #status { position:fixed; top:calc(env(safe-area-inset-top) + 64px); left:12px; right:12px; text-align:center;
+    color:var(--dim); font-size:14px; z-index:4; }
+  #lastReps { display:flex; gap:4px; flex-wrap:wrap; margin-top:4px; }
+  #lastReps span { width:14px; height:14px; border-radius:4px; display:inline-block; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<header>
+  <select id="exercise">
+    <option value="squat">深蹲</option>
+    <option value="rdl">罗马尼亚硬拉</option>
+    <option value="lunge">箭步蹲</option>
+  </select>
+  <button id="flipBtn" title="切换前后摄像头">⟲ 镜头</button>
+  <button id="histBtn">记录</button>
+</header>
+
+<div id="status">正在加载姿态识别模型…</div>
+
+<div id="hud">
+  <div id="row">
+    <div>
+      <div id="countLbl">次数 · <span id="goodLbl">标准 0</span></div>
+      <div id="count">0</div>
+      <div id="lastReps"></div>
+    </div>
+    <div style="text-align:right">
+      <div id="viewLbl" style="font-size:14px;color:var(--dim)"></div>
+      <button id="voiceBtn">🔊 语音开</button>
+    </div>
+  </div>
+  <div id="cue"></div>
+  <div id="metrics"></div>
+  <div id="controls">
+    <button id="startBtn" class="primary" disabled>开始</button>
+    <button id="helpBtn">摆放说明</button>
+  </div>
+</div>
+
+<div id="help" class="panel">
+  <h2>摆放手机</h2>
+  <ol>
+    <li>手机放在三脚架上，<b>横屏或竖屏都行</b>，离你 2–3 米，高度大约在腰部。</li>
+    <li><b>深蹲、硬拉</b>：侧面拍（或侧前方 45°）最准，能看深度、背部和脚跟。想看膝盖内扣时，改成正面拍。</li>
+    <li><b>箭步蹲</b>：侧面拍看深度和上身，正面拍看前膝内扣。</li>
+    <li>头到脚都要在画面里，光线充足，背景简单，衣服贴身一些。</li>
+    <li>点「开始」后会先倒数 5 秒，方便你走到位置。每做完一次会报数，有问题会直接说出来。戴蓝牙耳机听得更清楚。</li>
+    <li>全部识别都在手机上完成，视频不会上传。</li>
+  </ol>
+  <div class="card" style="font-size:14px;color:var(--dim)">
+    提示：手机摄像头只能看到 2D 画面，「背部弯曲」是用耳朵、肩膀、髋部的位置近似判断的，只能作为提醒，不能代替教练。
+  </div>
+  <button id="helpClose" class="primary" style="width:100%">知道了</button>
+</div>
+
+<div id="history" class="panel hidden">
+  <h2>训练记录</h2>
+  <div id="histList"></div>
+  <div style="display:flex;gap:8px;margin-top:12px">
+    <button id="histClose" class="primary" style="flex:1">返回</button>
+    <button id="histClear" style="flex:1">清空</button>
+  </div>
+</div>
+
+<script type="module">
+import { FilesetResolver, PoseLandmarker, DrawingUtils }
+  from './vendor/vision_bundle.mjs';
+import { createAnalyzer, EXERCISES, CUES } from './logic.js';
+
+const $ = (id) => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const MODEL = new URL('./vendor/pose_landmarker_lite.task', location.href).href;
+const WASM = new URL('./vendor/wasm', location.href).href;
+
+let landmarker, drawer, stream, facing = 'environment';
+let analyzer = createAnalyzer($('exercise').value);
+let running = false, lastVideoTime = -1, voiceOn = true, wakeLock = null;
+const lastSpoken = {};
+
+// ---------- 语音 ----------
+let zhVoice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  zhVoice = vs.find(v => v.lang === 'zh-CN') || vs.find(v => v.lang.startsWith('zh')) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function say(text, { key = text, cooldown = 3500, interrupt = false } = {}) {
+  if (!voiceOn || !('speechSynthesis' in window)) return;
+  const now = performance.now();
+  if (lastSpoken[key] && now - lastSpoken[key] < cooldown) return;
+  lastSpoken[key] = now;
+  if (interrupt) speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-CN'; if (zhVoice) u.voice = zhVoice; u.rate = 1.1;
+  speechSynthesis.speak(u);
+}
+
+// ---------- 模型 ----------
+async function loadModel() {
+  const fileset = await FilesetResolver.forVisionTasks(WASM);
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: 'VIDEO', numPoses: 1,
+    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+  });
+  try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch (e) { console.warn('GPU 不可用，改用 CPU', e); landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+  drawer = new DrawingUtils(ctx);
+}
+
+// ---------- 摄像头 ----------
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+  });
+  video.srcObject = stream;
+  await video.play();
+  const mirror = facing === 'user';
+  video.classList.toggle('mirror', mirror); canvas.classList.toggle('mirror', mirror);
+}
+
+// ---------- 主循环 ----------
+function loop() {
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const w = video.videoWidth, h = video.videoHeight;
+    if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
+    const res = landmarker.detectForVideo(video, performance.now());
+    ctx.clearRect(0, 0, w, h);
+    const lm = res.landmarks && res.landmarks[0];
+    if (lm) {
+      drawer.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: '#ffffffcc', lineWidth: 4 });
+      drawer.drawLandmarks(lm, { color: '#34c759', fillColor: '#34c759', radius: 4 });
+      if (running) handle(analyzer.update(lm, w, h));
+      $('status').textContent = '';
+    } else {
+      $('status').textContent = running ? '没有检测到人，请站进画面' : '';
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+function handle(r) {
+  $('count').textContent = r.reps;
+  $('viewLbl').textContent = '识别为' + r.view + '拍摄';
+  $('metrics').textContent = Object.entries(r.metrics).map(([k, v]) => `${k} ${v}°`).join('  ·  ');
+  if (r.repDone) {
+    const rec = r.repDone;
+    const s = analyzer.summary();
+    $('goodLbl').textContent = '标准 ' + s.goodReps;
+    const dot = document.createElement('span');
+    dot.style.background = rec.issues.length ? 'var(--warn)' : 'var(--ok)';
+    $('lastReps').appendChild(dot);
+    if (rec.issues.length) {
+      showCue(CUES[rec.issues[0]], 'bad');
+      say(`${rec.n}，${CUES[rec.issues[0]]}`, { key: 'rep', cooldown: 0, interrupt: true });
+    } else {
+      showCue('很好 ✓', 'good');
+      say(String(rec.n), { key: 'rep', cooldown: 0, interrupt: true });
+    }
+  } else if (r.live.length) {
+    const k = r.live[0];
+    showCue(CUES[k], 'bad');
+    say(CUES[k], { key: k, cooldown: k === 'notVisible' ? 8000 : 4000 });
+  }
+}
+
+let cueTimer;
+function showCue(text, cls) {
+  const el = $('cue'); el.textContent = text; el.className = cls;
+  clearTimeout(cueTimer); cueTimer = setTimeout(() => { el.textContent = ''; }, 2500);
+}
+
+// ---------- 开始 / 结束 ----------
+async function start() {
+  // iOS 需要在点击事件里先“解锁”语音
+  say('准备', { key: 'unlock', cooldown: 0 });
+  analyzer = createAnalyzer($('exercise').value);
+  $('count').textContent = '0'; $('goodLbl').textContent = '标准 0'; $('lastReps').innerHTML = '';
+  $('startBtn').textContent = '结束'; $('startBtn').className = 'stop';
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  for (let i = 5; i > 0; i--) {
+    showCue(`${i} 秒后开始`, ''); say(String(i), { key: 'cd' + i, cooldown: 0 });
+    await new Promise(r => setTimeout(r, 1000));
+    if ($('startBtn').dataset.cancel) { delete $('startBtn').dataset.cancel; return; }
+  }
+  showCue('开始！', 'good'); say('开始', { key: 'go', cooldown: 0 });
+  running = true;
+}
+
+function stop() {
+  running = false;
+  $('startBtn').textContent = '开始'; $('startBtn').className = 'primary';
+  wakeLock?.release?.(); wakeLock = null;
+  const s = analyzer.summary();
+  if (s.reps > 0) {
+    const hist = JSON.parse(localStorage.getItem('poseHistory') || '[]');
+    hist.unshift({ t: Date.now(), ...s });
+    localStorage.setItem('poseHistory', JSON.stringify(hist.slice(0, 300)));
+    const top = Object.entries(s.issues).sort((a, b) => b[1] - a[1])[0];
+    say(`完成 ${s.reps} 次，标准 ${s.goodReps} 次` + (top ? `，主要问题：${CUES[top[0]]}` : ''), { key: 'end', cooldown: 0, interrupt: true });
+  }
+}
+
+$('startBtn').onclick = () => {
+  if ($('startBtn').className === 'stop') { if (!running) $('startBtn').dataset.cancel = '1'; stop(); }
+  else start();
+};
+$('exercise').onchange = () => { if (running) stop(); analyzer = createAnalyzer($('exercise').value); };
+$('flipBtn').onclick = async () => { facing = facing === 'environment' ? 'user' : 'environment'; await startCamera(); };
+$('voiceBtn').onclick = () => { voiceOn = !voiceOn; $('voiceBtn').textContent = voiceOn ? '🔊 语音开' : '🔇 语音关'; };
+$('helpBtn').onclick = () => $('help').classList.remove('hidden');
+$('helpClose').onclick = () => $('help').classList.add('hidden');
+$('histBtn').onclick = () => { renderHistory(); $('history').classList.remove('hidden'); };
+$('histClose').onclick = () => $('history').classList.add('hidden');
+$('histClear').onclick = () => { if (confirm('确定清空所有记录？')) { localStorage.removeItem('poseHistory'); renderHistory(); } };
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && running) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+});
+
+function renderHistory() {
+  const hist = JSON.parse(localStorage.getItem('poseHistory') || '[]');
+  const box = $('histList'); box.innerHTML = '';
+  if (!hist.length) { box.textContent = '还没有记录。做完一组点「结束」就会保存。'; return; }
+  for (const h of hist) {
+    const d = document.createElement('div'); d.className = 'card';
+    const title = document.createElement('div');
+    title.style.fontWeight = '600';
+    title.textContent = `${EXERCISES[h.exercise]?.name || h.exercise} · ${h.reps} 次（标准 ${h.goodReps}）`;
+    const time = document.createElement('div');
+    time.style.cssText = 'font-size:13px;color:var(--dim)';
+    time.textContent = new Date(h.t).toLocaleString('zh-CN');
+    const iss = document.createElement('div');
+    iss.style.cssText = 'font-size:14px;margin-top:6px';
+    const e = Object.entries(h.issues);
+    iss.textContent = e.length ? e.map(([k, n]) => `${CUES[k]} ×${n}`).join('；') : '全部标准 👍';
+    d.append(title, time, iss); box.appendChild(d);
+  }
+}
+
+// ---------- 启动 ----------
+(async () => {
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('这个浏览器不支持摄像头。请用 iPhone 自带的 Safari 打开。');
+    await Promise.all([loadModel(), startCamera()]);
+    $('status').textContent = '';
+    $('startBtn').disabled = false;
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    $('status').textContent = '启动失败：' + (e.message || e) + '（请允许使用摄像头，并用 Safari 打开）';
+  }
+})();
+</script>
+</body>
+</html>
